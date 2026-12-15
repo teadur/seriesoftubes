@@ -603,3 +603,86 @@ test('the authority file always comes from the network, never the cache (ADR 000
   assert.ok(!w.store.has('/federation/authority.json'), 'and keeps no copy');
 });
 })();
+
+// ─── self-hosting ──────────────────────────────────────────────────────────────────────────────────────────────────
+(() => {
+// A copy on another address (docs/SELF-HOSTING.md): SOT_SITE_URL, SOT_STATS_URL and SOT_RELAY_URL replace or switch off
+// the project's address, visit counter and Multimode servers; without them the build is the one for seriesoftub.es.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { load } = require('./harness');
+const { assemble } = require('../scripts/lib/page');
+const { hostConfig, bakePage } = require('../scripts/lib/host-config');
+
+const root = path.join(__dirname, '..');
+const build = (env) => {
+  const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'tubes-host-'));
+  execFileSync(process.execPath, ['scripts/build.js'], { cwd: root, stdio: 'pipe', env: { ...process.env, OUT, VERSION: '1.2.3', BUILD_DATE: '2026-10-27', ...env } });
+  return { OUT, read: (f) => fs.readFileSync(path.join(OUT, f), 'utf8') };
+};
+const head = (html) => html.slice(0, html.indexOf('<style>'));
+const policy = (html) => /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+const page = (env, url) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tubes-hostpage-')), file = path.join(dir, 'index.html');
+  fs.writeFileSync(file, bakePage(assemble().html, hostConfig(env))); return load({ file, url }); };
+
+test('self-hosting: a copy names itself, and empty settings switch the counter and the servers off', () => {
+  const { read } = build({ SOT_SITE_URL: 'https://tubes.example.org/', SOT_STATS_URL: '', SOT_RELAY_URL: '' }), html = read('index.html');
+  assert.match(head(html), /rel="canonical" href="https:\/\/tubes\.example\.org\/"/);
+  assert.match(head(html), /og:image" content="https:\/\/tubes\.example\.org\/images\/og-image\.png"/);
+  assert.doesNotMatch(head(html).replace(policy(html), ''), /seriesoftub\.es|jsdelivr/, 'nothing in the head points elsewhere');
+  assert.doesNotMatch(policy(html), /stats\.|jsdelivr/, 'and the policy allows no counter');
+  for (const f of ['sitemap.xml', 'robots.txt']) { assert.match(read(f), /https:\/\/tubes\.example\.org\//); assert.doesNotMatch(read(f), /seriesoftub\.es/); }
+  assert.equal(read('CNAME').trim(), 'tubes.example.org');
+  assert.deepEqual(JSON.parse(read('federation/servers.json')).servers, []);
+});
+
+test('self-hosting: a collector and a server of its own take the place of the project\'s', () => {
+  const env = { SOT_SITE_URL: 'https://tubes.example.org', SOT_STATS_URL: 'https://stats.example.org', SOT_RELAY_URL: 'wss://relay.example.org/fed' };
+  const csp = policy(build(env).read('index.html'));
+  assert.match(csp, /connect-src [^;]*https:\/\/stats\.example\.org/);
+  assert.doesNotMatch(csp, /stats\.seriesoftub\.es/);
+  const { ev, errors } = page(env, 'https://tubes.example.org/');
+  assert.deepEqual(JSON.parse(ev('JSON.stringify(ANALYTICS)')), { host: 'https://stats.example.org', site: 'tubes.example.org' });
+  assert.equal(ev('fsDefault([])'), 'wss://relay.example.org/fed', 'its own server, with no list at all');
+  assert.deepEqual(errors, []);
+});
+
+test('self-hosting: switched off means off, even on the project\'s own address', () => {
+  const { ev, errors } = page({ SOT_STATS_URL: '', SOT_RELAY_URL: '' }, 'https://seriesoftub.es/');
+  assert.equal(ev('ANALYTICS.host'), '');
+  assert.equal(ev("[...document.querySelectorAll('script[src]')].some(s=>/ridiculytics/.test(s.src))"), false);
+  assert.equal(ev("fsDefault([{id:'g',name:'G',source:'gossip',nodes:[{url:'wss://heard.example.org/fed'}]}])"), null);
+  assert.deepEqual(errors, []);
+});
+
+test('self-hosting: anything but a plain address is refused', () => {
+  assert.deepEqual(hostConfig({}), { site: undefined, stats: undefined, relay: undefined });
+  for (const env of [{ SOT_SITE_URL: 'tubes.example.org' }, { SOT_SITE_URL: 'https://example.org/tubes/' }, { SOT_STATS_URL: 'javascript:1' }, { SOT_STATS_URL: "https://a.example/';x" },
+    { SOT_STATS_URL: 'https://a.example/</script>' }, { SOT_RELAY_URL: 'https://relay.example.org' }]) assert.throws(() => hostConfig(env), /must be a plain/, JSON.stringify(env));
+});
+
+test('self-hosting: the server gives the site\'s files, compressed and revalidated, and nothing else', async () => {
+  const { siteFiles, handler } = require('../scripts/serve-site');
+  const { OUT, read } = build({}), server = http.createServer(handler(siteFiles(OUT)));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const get = (p, headers = {}, method = 'GET') => new Promise((ok, no) => http.request({ port: server.address().port, host: '127.0.0.1', path: p, method, headers }, (res) => {
+    const b = []; res.on('data', (d) => b.push(d)).on('end', () => ok({ status: res.statusCode, h: res.headers, body: Buffer.concat(b) })); }).on('error', no).end());
+  try {
+    const plain = await get('/');
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.toString(), read('index.html'));
+    const br = await get('/', { 'accept-encoding': 'gzip, deflate, br' });
+    assert.equal(br.h['content-encoding'], 'br');
+    assert.equal(require('node:zlib').brotliDecompressSync(br.body).toString(), read('index.html'));
+    assert.equal((await get('/', { 'accept-encoding': 'gzip, deflate, br', 'if-none-match': br.h.etag })).status, 304);
+    assert.match((await get('/sw.js')).h['content-type'], /javascript/);
+    for (const p of ['/nope', '/../package.json', '/%2e%2e/package.json', '/%']) { const r = await get(p); assert.equal(r.status, 404, p); assert.equal(r.body.toString(), read('404.html')); }
+    assert.equal((await get('/', {}, 'POST')).status, 405);
+  } finally { server.close(); }
+});
+})();

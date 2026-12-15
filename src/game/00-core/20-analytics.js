@@ -9,7 +9,8 @@ const RELEASE_STORY=/*__RELEASE_STORY__*/[];
 const IS_DEV=APP_VERSION.startsWith('__');
 // Only report from the real site and from the iPhone/iPad app (LIVE, 15-live.js); previews, localhost and the Claude
 // viewer stay silent. The app counts as a site of its own, app.seriesoftub.es, so its players show apart from the web's.
-const ANALYTICS={host:LIVE||/(^|\.)seriesoftub\.es$/.test(location.hostname)&&!/[?&]noc=/.test(location.search)?'https://stats.seriesoftub.es':'',site:LIVE?'app.seriesoftub.es':'seriesoftub.es'};
+// A copy with a collector of its own (HOST_CFG.stats) reports there, under its own name; with an empty one, nowhere.
+const ANALYTICS=HOST_CFG.stats!==undefined&&!LIVE?{host:/[?&]noc=/.test(location.search)?'':HOST_CFG.stats,site:HOST_CFG.site?new URL(HOST_CFG.site).hostname:location.hostname}:{host:LIVE||/(^|\.)seriesoftub\.es$/.test(location.hostname)&&!/[?&]noc=/.test(location.search)?'https://stats.seriesoftub.es':'',site:LIVE?'app.seriesoftub.es':'seriesoftub.es'};
 (function(){
   try{
     window.ridiculytics=window.ridiculytics||function(){const q=window.ridiculytics.q=window.ridiculytics.q||[];if(q.length<100)q.push(arguments);};

@@ -5,11 +5,13 @@
 // because GitHub Pages is where the game lives (docs/adr/0001-github-pages-only.md).
 //
 //   npm run build                                   VERSION, BUILD_DATE and OUT can be set in the environment
+//   SOT_SITE_URL, SOT_STATS_URL, SOT_RELAY_URL       for a copy on another address (docs/SELF-HOSTING.md)
 //   REQUIRE_NOTES=1 npm run build                   fail when CHANGELOG.md has no bullets for this version
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { shipped, ROOT } = require('./lib/page');
+const { hostConfig, bakePage, OFFICIAL } = require('./lib/host-config');
 
 const VERSION = process.env.VERSION || require(path.join(ROOT, 'package.json')).version;
 const BUILD_DATE = process.env.BUILD_DATE || new Date().toISOString().slice(0, 10);
@@ -20,13 +22,16 @@ if (!/^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$/.test(VERSION)) die(`VERSIO
 if (!/^\d{4}-\d{2}-\d{2}$/.test(BUILD_DATE)) die(`BUILD_DATE '${BUILD_DATE}' is not YYYY-MM-DD`);
 if (OUT === ROOT || OUT === path.join(ROOT, 'site') || OUT === path.join(ROOT, 'src')) die(`refusing to build into ${OUT}`);
 
+let HOST;
+try { HOST = hostConfig(); } catch (e) { die(e.message); }
+
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.cpSync(path.join(ROOT, 'site'), OUT, { recursive: true });
 if (fs.existsSync(path.join(OUT, 'index.html'))) die('site/index.html must not exist: the page is assembled from src/');
 // The page and the translations ship with labels shrunk to short ids (docs/adr/0003-translations-by-label.md).
 const D = require('./lib/dict');
 const { html: page0, dicts } = shipped(Object.fromEntries(D.langs().map((l) => [l, D.read(l).dict])));
-fs.writeFileSync(path.join(OUT, 'index.html'), page0);
+fs.writeFileSync(path.join(OUT, 'index.html'), bakePage(page0, HOST));
 for (const [lang, dict] of Object.entries(dicts)) fs.writeFileSync(path.join(OUT, 'i18n', `${lang}.js`), D.format(lang, '', dict));
 
 for (const f of ['index.html', 'sitemap.xml', 'llms.txt', 'sw.js']) {
@@ -34,9 +39,20 @@ for (const f of ['index.html', 'sitemap.xml', 'llms.txt', 'sw.js']) {
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll('__VERSION__', VERSION).replaceAll('__BUILD_DATE__', BUILD_DATE));
 }
 
+// A copy on another address names itself in the files for search engines and in CNAME.
+if (HOST.site) {
+  for (const f of ['sitemap.xml', 'robots.txt', 'llms.txt']) {
+    const p = path.join(OUT, f);
+    fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll(OFFICIAL, HOST.site));
+  }
+  fs.writeFileSync(path.join(OUT, 'CNAME'), new URL(HOST.site).hostname + '\n');
+}
+
 // The federation server registry, as one static same-origin file (docs/FEDERATION-PROTOCOL.md 11.3). Built in Node
 // so the build needs no Go; CI checks it matches `relay build-servers-json` byte for byte.
 require('./registry').build(path.join(ROOT, 'federation', 'servers'), path.join(OUT, 'federation', 'servers.json'));
+// A copy with a server of its own, or with none, does not offer the project's list.
+if (HOST.relay !== undefined) fs.writeFileSync(path.join(OUT, 'federation', 'servers.json'), require('./registry').serversText({ v: 1, asOf: 0, servers: [] }));
 fs.writeFileSync(path.join(OUT, 'federation', 'relay.json'), JSON.stringify(relayFeed()) + '\n');
 // The authority file (docs/FEDERATION-PROTOCOL.md 11.5): bans and the oldest relay allowed, signed with AUTHORITY_KEY
 // (the release workflow's secret). Without the key the inputs are still checked, and no file is written.
@@ -70,7 +86,7 @@ fs.writeFileSync(page, html.replace(PH, () => notes.replace(/</g, '\\u003c')).re
 // Minified once its text is final (the notes above went into comment placeholders), so the CSP hashes what ships.
 fs.writeFileSync(page, require('./lib/minify').minifyPage(fs.readFileSync(page, 'utf8')));
 // Last change to the page: its Content Security Policy, with the hashes of its finished inline scripts.
-fs.writeFileSync(page, require('./lib/csp').withCsp(fs.readFileSync(page, 'utf8')));
+fs.writeFileSync(page, require('./lib/csp').withCsp(fs.readFileSync(page, 'utf8'), HOST.stats));
 fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify({ version: VERSION, date: BUILD_DATE, notes: JSON.parse(notes), story: JSON.parse(story) }, null, 2) + '\n');
 
 // Nothing may ship half-stamped.

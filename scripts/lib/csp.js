@@ -35,16 +35,17 @@ function inlineScripts(html) {
 const counterOf = (html) => { const m = /\.src=(['"])(https:\/\/cdn\.jsdelivr\.net\/npm\/[^'"]+\.js)\1/.exec(html); return m ? m[2] : null; };
 const sha = (s) => `'sha256-${crypto.createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 
-function policy(html) {
-  const counter = counterOf(html);
+// stats: the collector of a copy that has its own, '' for one without a counter (scripts/lib/host-config.js).
+function policy(html, stats = STATS) {
+  const counter = stats && counterOf(html), collector = stats ? ' ' + new URL(stats).origin : '';
   return [
     "default-src 'self'",
     `script-src 'self' ${[...new Set(inlineScripts(html).map(sha))].join(' ')}${counter ? ' ' + counter : ''}`,
     "worker-src 'self' blob:",
-    `connect-src 'self' wss: ws://*.localhost:* ${STATS} ${SITE}`,
+    `connect-src 'self' wss: ws://*.localhost:*${collector} ${SITE}`,
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
-    `img-src 'self' data: ${STATS}`,
+    `img-src 'self' data:${collector}`,
     "object-src 'none'",
     "frame-src 'none'",
     "form-action 'none'",
@@ -53,9 +54,9 @@ function policy(html) {
 }
 
 // The page with the tag right after <meta charset>, before anything it governs.
-function withCsp(html) {
+function withCsp(html, stats) {
   if (/http-equiv="Content-Security-Policy"/i.test(html)) throw new Error('the page already has a Content-Security-Policy');
-  const tag = `<meta http-equiv="Content-Security-Policy" content="${policy(html)}">`;
+  const tag = `<meta http-equiv="Content-Security-Policy" content="${policy(html, stats)}">`;
   const at = /<meta charset="utf-8">\n/i.exec(html);
   if (!at) throw new Error('no <meta charset="utf-8"> to put the Content-Security-Policy after');
   return html.slice(0, at.index + at[0].length) + tag + '\n' + html.slice(at.index + at[0].length);

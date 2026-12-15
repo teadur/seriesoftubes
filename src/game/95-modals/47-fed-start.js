@@ -30,8 +30,9 @@ async function fsName(url){try{await (FED.live&&FED.live.cat);FS.srvs=await fedS
 /* Nothing picked yet: the open registry server whose node answered the registry's liveness check most recently (then
    by name), else any registry server the same way, else (only servers heard of) the game's own first server (FED_FIRST). Never one only heard
    of through gossip: whoever runs a server could otherwise make theirs the default for players with no registry yet. */
-const FED_FIRST='wss://s1.seriesoftub.es/fed';
-function fsDefault(L){const by=(a,b)=>(b.answered||0)-(a.answered||0)||a.name.localeCompare(b.name),reg=L.filter(s=>s.source==='registry'&&fsNode(s));
+// A copy of the game with a server of its own (HOST_CFG.relay) always starts with that one; with an empty one, with none.
+const FED_FIRST=HOST_CFG.relay===undefined?'wss://s1.seriesoftub.es/fed':HOST_CFG.relay||null;
+function fsDefault(L){if(HOST_CFG.relay)return FED_FIRST;const by=(a,b)=>(b.answered||0)-(a.answered||0)||a.name.localeCompare(b.name),reg=L.filter(s=>s.source==='registry'&&fsNode(s));
   return fsNode(reg.filter(s=>s.sync==='open').sort(by)[0]||reg.sort(by)[0])||(L.some(fsNode)?FED_FIRST:null);}
 // The rows: an address the catalog does not know (the invite first), the invited server, then registry servers by name.
 function fsRows(){const f=UI.fs,L=(FS.srvs||[]).filter(fsNode).sort((a,b)=>(a.source==='registry'?0:1)-(b.source==='registry'?0:1)||a.name.localeCompare(b.name)),inv=f.inv&&fsOf(f.inv);

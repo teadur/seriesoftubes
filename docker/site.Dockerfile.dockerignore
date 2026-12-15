@@ -1,0 +1,11 @@
+# The site image takes only what docker/site.Dockerfile copies (BuildKit reads this file instead of .dockerignore).
+*
+!package.json
+!package-lock.json
+!CHANGELOG.md
+!src/
+!site/
+!scripts/
+!federation/
+federation/vectors/
+!relay/internal/authority/keys.json

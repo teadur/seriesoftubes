@@ -4,7 +4,8 @@ This is the walkthrough: from "I have never run a server" to a Multimode server 
 internet) play on, or a LAN party with no internet at all. [RELAY.md](RELAY.md) is the reference it links to for every
 command and setting; this page puts them in order.
 
-The game itself is always the page at **https://seriesoftub.es**, served by GitHub Pages. You never host the game.
+The game itself is always the page at **https://seriesoftub.es**, served by GitHub Pages. You never need to host the game
+(if you want a copy of the page on an address of your own anyway: [SELF-HOSTING.md](SELF-HOSTING.md)).
 What you host is a **relay**: a small program that lets players' games find each other, trade and rank. The game
 connects to it with a secure WebSocket (`wss://`). Why the project runs no server of its own:
 [ADR 0005](adr/0005-federation-by-player-run-servers.md).
